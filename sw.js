@@ -1,4 +1,4 @@
-const CACHE = 'koku-v186';
+const CACHE = 'koku-v187';
 const ASSETS = [
   '/jpnapp/',
   '/jpnapp/index.html',
