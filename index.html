@@ -294,6 +294,10 @@ thead th{text-align:center !important;}
 #nrev .nr-srs-type:disabled .nr-tmark{color:var(--text-dim);}
 #nrev .nr-srs-type.on{border-color:var(--accent);}
 #nrev .nr-srs-thint{margin:0;}
+/* Session switch in the SRS box (v190): 25 words | Marathon · all due */
+#nrev .nr-srs-size-l{margin:6px 0 0;}
+#nrev .nr-srs-size{margin:0;}
+#nrev .nr-srs-size button{padding:8px 6px;font-size:13px;}
 #nrev .nr-stg-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:14px;}
 #nrev .nr-stg-head .nr-label{margin:0;}
 #nrev .nr-stg-top{margin:18px 0 8px;min-height:28px;align-items:center;}   /* "Words per stage" + "Show all words" above the tiles (v182) */
@@ -2025,7 +2029,7 @@ body.gr-reading #gr-top-btn{display:flex;}
   <!-- update_koku.py rewrites the raw "updated YYYY-MM-DD HH:MM · vNNN" text below by regex (vNNN =
        the sw.js cache number) — keep that exact format in the markup. Every shipped change updates
        it; formatHomeStamp() shows it as "Updated 5 Oct 2026 · 11:30 · v117". -->
-  <div class="home-stamp" id="home-stamp">updated 2026-12-04 03:06 · v189</div>
+  <div class="home-stamp" id="home-stamp">updated 2026-12-06 01:41 · v190</div>
 </div>
 
 <!-- NEW REVIEWS (REVIEW_DESIGN.md): hub, setup screens, questions and end screen all render into #nrev-app -->
@@ -41631,22 +41635,25 @@ const NR = (function() {
   // a session: most overdue first → other due words → new words from the pool, 25 in all.
   // v186 (user, option B): with Choose picked, the due words that only move up when typed (stage 6 to 10, no ★)
   // are left out; they wait for the Typing words button (kind 'type': only those, no new words, Type only).
+  // Marathon (v190, user): the Session switch ('srs:size' = 'std' | 'all') — a marathon takes every word due when
+  // it starts, no new words unless fewer than 25 are due (then it fills up to 25 like a normal session)
+  const marathon = () => JPStore.get('srs:size', 'std') === 'all';
   function srsPlan(kind) {
     const { W } = data(), t = now(), items = {}, due = [], at = {};
     Object.keys(W).forEach(w => { const it = srsGet(w); if (it) { items[w] = it; at[w] = dueAt(it); if (at[w] <= t) due.push(w); } });
     shuffle(due).sort((a, b) => at[a] - at[b]);                        // stable sort: ties stay random
     const typing = due.filter(w => needsType(items[w]));
     const base = kind === 'type' ? typing : fmt() === 'choose' ? due.filter(w => !needsType(items[w])) : due;
-    const words = base.slice(0, SESSION);
+    const words = marathon() ? base.slice() : base.slice(0, SESSION);
     return { due: base.length, tdue: typing.length, learned: Object.keys(items).length, total: Object.keys(W).length,
-      words: kind === 'type' ? words : words.concat(srsNewWords(SESSION - words.length, items)) };
+      words: kind === 'type' ? words : words.concat(srsNewWords(Math.max(0, SESSION - words.length), items)) };
   }
   function startSrs(kind) {
     kind = kind === 'type' ? 'type' : '';
-    const plan = srsPlan(kind), f = kind ? 'type' : fmt();
+    const plan = srsPlan(kind), f = kind ? 'type' : fmt(), mar = marathon();
     if (!plan.words.length) return;
-    begin({ mode: 'srs', srsKind: kind, label: kind ? 'Typing words' : 'SRS', format: f, how: f.toUpperCase(), queue: plan.words.slice(), base: plan.words.length,
-      asked: new Set(), moves: [], opts: w => buildOptions(w), tough: 'srs' });
+    begin({ mode: 'srs', srsKind: kind, marathon: mar, label: kind ? 'Typing words' : 'SRS', format: f, how: (mar ? 'MARATHON · ' : '') + f.toUpperCase(),
+      queue: plan.words.slice(), base: plan.words.length, asked: new Set(), moves: [], opts: w => buildOptions(w), tough: 'srs' });
   }
 
   // ───────── state & screens ─────────
@@ -41751,7 +41758,8 @@ const NR = (function() {
   function vocabHub() {
     closePop(true); S = null; view = 'hub'; setReviewing(false);
     const f = fmt(), r = ensureRound(), pieces = pieceList(r), done = pieces.filter(p => r.done[p.id]).length;
-    const next = pieces.find(p => !r.done[p.id]), plan = srsPlan();
+    const next = pieces.find(p => !r.done[p.id]), plan = srsPlan(), mar = marathon();
+    const dueLabel = n => mar ? `all ${n.toLocaleString('en')} due` : n > SESSION ? `${SESSION} of ${n.toLocaleString('en')} due` : `${n} due`;
     root.innerHTML = `<div class="nr-wrap">
       <h1 class="nr-h1">Review Vocab</h1>
       ${fmtSwitch(f, (f === 'choose' ? 'Pick the reading from four options. The meaning is shown afterwards.' : 'Type the reading, then the meaning. Romaji turns into kana as you type.') + ' This applies to every mode that offers both.')}
@@ -41759,9 +41767,14 @@ const NR = (function() {
       <div class="nr-skg">
         <div class="nr-skg-top"><b>SRS</b><span class="nr-round">${plan.learned.toLocaleString('en')} / ${plan.total.toLocaleString('en')} words in</span></div>
         <span class="nr-d">Keeps every word fresh. Each word comes back on its own schedule, from one day up to every three months (see How the SRS works below). Due words come first, then new ones, one look-alike set at a time. Every answer counts straight away.</span>
-        <span class="nr-t">${plan.total.toLocaleString('en')} words · ${SESSION} per session · Choose or Type</span>
-        <button class="nr-btn nr-btn-primary" id="nr-srs"${plan.words.length ? '' : ' disabled'}>Review · ${plan.due} due</button>
-        <button class="nr-btn nr-srs-type${f === 'type' && plan.tdue ? ' on' : ''}" id="nr-srs-type"${f === 'type' && plan.tdue ? '' : ' disabled'}>${TYPE_MARK}<span>Typing words · ${plan.tdue} due</span></button>
+        <span class="nr-t">${plan.total.toLocaleString('en')} words · ${mar ? 'every due word per session' : SESSION + ' per session'} · Choose or Type</span>
+        <div class="nr-label nr-srs-size-l">Session</div>
+        <div class="nr-seg nr-srs-size" role="group" aria-label="Session size">
+          <button id="nr-size-std" aria-pressed="${!mar}">${SESSION} words</button>
+          <button id="nr-size-all" aria-pressed="${mar}">Marathon · all due</button>
+        </div>
+        <button class="nr-btn nr-btn-primary" id="nr-srs"${plan.words.length ? '' : ' disabled'}>Review · ${dueLabel(plan.due)}</button>
+        <button class="nr-btn nr-srs-type${f === 'type' && plan.tdue ? ' on' : ''}" id="nr-srs-type"${f === 'type' && plan.tdue ? '' : ' disabled'}>${TYPE_MARK}<span>Typing words · ${dueLabel(plan.tdue)}</span></button>
         <p class="nr-hint nr-srs-thint">${f === 'choose'
           ? (plan.tdue ? `${plural(plan.tdue, 'due word only moves', 'due words only move')} up when typed, so Choose leaves ${plan.tdue === 1 ? 'it' : 'them'} out. Pick Type to review ${plan.tdue === 1 ? 'it' : 'them'}.` : 'Words on stages 6 to 10 only move up when typed. None of them are due.')
           : (plan.tdue ? `A session of only the ${plural(plan.tdue, 'due word', 'due words')} that need typing to move up.` : 'None of the words that need typing are due.')}</p>
@@ -41791,6 +41804,8 @@ const NR = (function() {
     $('[data-srswords]').onclick = srsWordsView;
     $('#nr-srs').onclick = () => startSrs('');
     $('#nr-srs-type').onclick = () => startSrs('type');
+    $('#nr-size-std').onclick = () => { sset('srs:size', 'std'); vocabHub(); };
+    $('#nr-size-all').onclick = () => { sset('srs:size', 'all'); vocabHub(); };
     $('#nr-continue').onclick = () => { if (next) startPiece(next, true); };
     $('#nr-select').onclick = selectView;
     $('#nr-random').onclick = () => startPiece(pieces[rnd(pieces.length)], false);
@@ -42107,6 +42122,7 @@ const NR = (function() {
       <p><b>Choose</b> can lift a word only up to stage ${CHOOSE_LIMIT}. From there on, only <b>Type</b> moves it up — reading and meaning both right. The mark ${TYPE_MARK} shows these stages.</p>
       <p>${STAR} <b>Mastered:</b> once a word is on stage 10, one more right typed answer earns it a gold star. From then on Choose counts for it just like Type. A wrong answer, chosen or typed, takes the star away and moves the word down two stages, so it has to earn the star again.</p>
       <p><b>Sessions:</b> every session is ${SESSION} words, the most overdue first, then the other due words, then new words, one look-alike set at a time. With <b>Choose</b> picked, the words that only move up when typed are left out. They wait for the <b>${TYPE_MARK} Typing words</b> button under Review, which works with Type picked and asks only them. A word you get wrong comes back at the end of the session until you get it right — those repeats don't move it again.</p>
+      <p><b>Marathon:</b> pick <b>Marathon · all due</b> under Session and one session takes every word that is due when you start, with no new words unless fewer than ${SESSION} are due. A word you get wrong comes back about ten questions later instead of at the end. You can leave at any time: every answer is saved the moment you give it.</p>
       <p><b>After a session</b> you see how many words moved up, moved down or stayed, which ones earned a star, and how many new words joined.</p>
       <p><b>My SRS words</b> lists every word with its stage and when it comes back, and shows what's coming up: an hour-by-hour chart of the next 24 hours, then day by day.</p>
       <p>Times are exact: a word you answer at 16:00 with 1 day to go comes back tomorrow at 16:00.</p>
@@ -42200,7 +42216,8 @@ const NR = (function() {
         toughMark('srs', w, S.wordOk);
         if (S.wordOk) S.right++;
       }
-      if (!S.wordOk) S.queue.push(w);
+      // a wrong word comes back at the end; in a marathon about 10 questions later, while it's fresh (v190, user)
+      if (!S.wordOk) { if (S.marathon) S.queue.splice(Math.min(S.queue.length, S.i + 11), 0, w); else S.queue.push(w); }
       S.i++; return question();
     }
     if (S.tough) toughMark(S.tough, S.mode === 'kmean' || S.mode === 'kskgm' ? S.word.k : S.word, S.wordOk);
